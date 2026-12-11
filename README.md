@@ -2,7 +2,7 @@
 
 线上地址：<https://blackscorpio19921109.github.io/>
 
-一个无需构建、无第三方依赖的静态个人主页，由 GitHub Pages 直接托管。纯 HTML / CSS / JavaScript，支持中英文切换、深色 / 浅色主题，项目列表和统计数字来自 GitHub 公开数据。
+一个无需构建、无第三方依赖的静态个人主页，由 GitHub Pages 直接托管。纯 HTML / CSS / JavaScript，支持中英文切换、深色 / 浅色主题，项目列表来自 GitHub 公开数据。
 
 ## 目录结构
 
@@ -12,13 +12,17 @@
 ├── 404.html                # 找不到页面时的提示页
 ├── favicon.svg              # 网站图标
 ├── .nojekyll                # 让 GitHub Pages 原样发布文件，不做 Jekyll 构建
+├── docs/
+│   └── nano-vllm.html       # 技术文档（"我的文档"栏目）
 ├── assets/
-│   ├── css/style.css        # 样式（颜色、排版、响应式布局）
+│   ├── css/
+│   │   ├── style.css        # 主页样式（颜色、排版、响应式布局）
+│   │   └── article.css      # 文档页样式
 │   └── js/
 │       ├── config.js        # ★ 个人资料与中英文文案，改内容只需要动这个文件
-│       └── main.js          # 页面逻辑（语言 / 主题切换、项目列表渲染）
+│       └── main.js          # 主页逻辑（语言 / 主题切换、项目列表渲染）
 ├── data/
-│   └── snapshot.json        # 仓库与个人资料的离线快照（接口不可用时的兜底数据）
+│   └── snapshot.json        # 仓库列表的离线快照（接口不可用时的兜底数据）
 └── scripts/
     └── update_snapshot.py   # 重新生成上面的快照
 ```
@@ -31,8 +35,12 @@
 | --- | --- |
 | `displayName` | 页面上显示的名称，留空则使用 GitHub 用户名 |
 | `links.email` | 联系邮箱，留空则不显示邮箱按钮 |
-| `skills` | 技能分组，每组有中英文标题和若干条目 |
-| `i18n.zh` / `i18n.en` | 页面上所有中英文文案（简介、技能、联系方式等） |
+| `github.excludeRepos` | 不在"开源项目"中展示的仓库名 |
+| `i18n.zh` / `i18n.en` | 页面上所有中英文文案（简介、联系方式等） |
+
+## 添加文档
+
+在 `docs/` 目录下新建 HTML 文件（可以参照 `docs/nano-vllm.html` 的结构，引用 `../assets/css/style.css` 和 `../assets/css/article.css`），然后在 `index.html` 的"我的文档"栏目里加一张卡片。
 
 提交到 `master` 分支后，GitHub Pages 会在一两分钟内自动发布。
 

@@ -36,7 +36,6 @@
   var state = {
     lang: initialLang(),
     filter: "all",
-    profile: null,
     repos: [],
   };
 
@@ -196,33 +195,12 @@
   }
 
   function renderDisplayName() {
-    var name =
-      config.displayName ||
-      (state.profile && state.profile.login) ||
-      config.github.username;
+    var name = config.displayName || config.github.username;
     setText("display-name", name);
     var nameLinks = document.querySelectorAll("[data-display-name]");
     for (var index = 0; index < nameLinks.length; index += 1) {
       nameLinks[index].textContent = name;
     }
-  }
-
-  function renderStats() {
-    var profile = state.profile;
-    var repos = state.repos;
-    if (!profile) {
-      return;
-    }
-    var total = function (key) {
-      return repos.reduce(function (sum, repo) {
-        return sum + (Number(repo[key]) || 0);
-      }, 0);
-    };
-
-    setText("stat-repos", String(profile.public_repos));
-    setText("stat-stars", String(total("stargazers_count")));
-    setText("stat-forks", String(total("forks_count")));
-    setText("stat-since", String(new Date(profile.created_at).getUTCFullYear()));
   }
 
   function repoCard(repo) {
@@ -289,40 +267,27 @@
     );
   }
 
+  function visibleRepos() {
+    var hidden = (config.github && config.github.excludeRepos) || [];
+    return state.repos.filter(function (repo) {
+      return hidden.indexOf(repo.name) === -1;
+    });
+  }
+
   function renderRepos() {
     var list = document.getElementById("repo-list");
     if (!list) {
       return;
     }
-    var repos = state.repos.filter(function (repo) {
+    var repos = visibleRepos().filter(function (repo) {
       return state.filter === "all" || (state.filter === "fork") === Boolean(repo.fork);
     });
     list.innerHTML = repos.map(repoCard).join("");
-    setText("repo-empty", state.repos.length ? t("projects.empty") : t("projects.unavailable"));
+    setText("repo-empty", visibleRepos().length ? t("projects.empty") : t("projects.unavailable"));
     var empty = document.getElementById("repo-empty");
     if (empty) {
       empty.hidden = repos.length > 0;
     }
-  }
-
-  function renderSkills() {
-    var list = document.getElementById("skill-list");
-    if (!list) {
-      return;
-    }
-    list.innerHTML = (config.skills || [])
-      .map(function (group) {
-        var title = group.title[state.lang] || group.title[DEFAULT_LANG];
-        var items = (group.items || [])
-          .map(function (item) {
-            return "<li>" + escapeHtml(item) + "</li>";
-          })
-          .join("");
-        return (
-          '<li class="card skill-card"><h3>' + escapeHtml(title) + "</h3><ul>" + items + "</ul></li>"
-        );
-      })
-      .join("");
   }
 
   /* ------------------------------------------------------------------ */
@@ -349,14 +314,6 @@
     };
   }
 
-  function normalizeProfile(profile) {
-    return {
-      login: profile.login,
-      public_repos: profile.public_repos,
-      created_at: profile.created_at,
-    };
-  }
-
   function loadSnapshot() {
     return fetch("data/snapshot.json", { cache: "no-store" })
       .then(function (response) {
@@ -366,7 +323,6 @@
         return response.json();
       })
       .then(function (snapshot) {
-        state.profile = snapshot.profile;
         state.repos = sortRepos(snapshot.repos.map(normalizeRepo));
       })
       .catch(function () {
@@ -398,15 +354,9 @@
       return Promise.resolve();
     }
     var base = "https://api.github.com/users/" + encodeURIComponent(config.github.username);
-    return Promise.all([
-      fetchJson(base + "/repos?per_page=100&type=public"),
-      fetchJson(base),
-    ])
+    return fetchJson(base + "/repos?per_page=100&type=public")
       .then(function (results) {
-        state.repos = sortRepos(results[0].map(normalizeRepo));
-        state.profile = normalizeProfile(results[1]);
-        renderDisplayName();
-        renderStats();
+        state.repos = sortRepos(results.map(normalizeRepo));
         renderRepos();
       })
       .catch(function () {
@@ -422,7 +372,6 @@
     renderLanguage();
     renderLinks();
     renderDisplayName();
-    renderSkills();
     renderRepos();
   }
 
@@ -506,15 +455,12 @@
     setupThemeToggle();
     setupFilters();
     setupReveal();
-    renderSkills();
     renderLinks();
     renderDisplayName();
     renderLanguage();
     setText("footer-year", String(new Date().getFullYear()));
 
     loadSnapshot().then(function () {
-      renderDisplayName();
-      renderStats();
       renderRepos();
       loadLive();
     });

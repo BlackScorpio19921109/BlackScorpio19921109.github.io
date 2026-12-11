@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>nano-vllm 详解：一个轻量级 vLLM 的实现 · BlackScorpio19921109</title>
+  <meta name="description" content="逐模块阅读 nano-vllm 的源码：调度、分页 KV Cache、前缀缓存、张量并行、CUDA Graph 与采样是如何协作完成大模型推理的。">
+  <meta name="author" content="BlackScorpio19921109">
+  <link rel="canonical" href="https://blackscorpio19921109.github.io/docs/nano-vllm.html">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="nano-vllm 详解：一个轻量级 vLLM 的实现">
+  <meta property="og:description" content="逐模块阅读 nano-vllm 的源码，讲清楚一个轻量级推理引擎是如何工作的。">
+  <meta property="og:url" content="https://blackscorpio19921109.github.io/docs/nano-vllm.html">
+  <meta property="og:locale" content="zh_CN">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <link rel="stylesheet" href="../assets/css/article.css">
+  <script>
+    (function () {
+      var root = document.documentElement;
+      root.classList.remove("no-js");
+      root.classList.add("js");
+      try {
+        var theme = localStorage.getItem("preferred-theme");
+        if (theme === "light" || theme === "dark") {
+          root.setAttribute("data-theme", theme);
+        }
+      } catch (error) {
+        /* Storage unavailable: follow the system theme. */
+      }
+    })();
+  </script>
+</head>
+<body>
+  <header class="site-header article-header">
+    <nav class="nav container" aria-label="站点导航">
+      <a class="brand" href="../">
+        <span class="brand-mark" aria-hidden="true">B</span>
+        <span class="brand-text">返回首页</span>
+      </a>
+      <button class="icon-button theme-toggle" id="theme-toggle" type="button" aria-label="切换深色 / 浅色主题">
+        <svg class="icon icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Zm-2.2 1.6A9 9 0 0 1 9.61 5.2 7 7 0 1 0 18.8 14.39Z"/></svg>
+        <svg class="icon icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-2a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-1-14h2v3h-2V1Zm0 19h2v3h-2v-3ZM1 11h3v2H1v-2Zm19 0h3v2h-3v-2zM4.2 5.6 5.6 4.2l2.1 2.1-1.4 1.4-2.1-2.1Zm12.1 12.1 1.4-1.4 2.1 2.1-1.4 1.4-2.1-2.1Zm2.1-13.5 1.4 1.4-2.1 2.1-1.4-1.4 2.1-2.1ZM6.3 16.3l1.4 1.4-2.1 2.1-1.4-1.4 2.1-2.1Z"/></svg>
+      </button>
+    </nav>
+  </header>
+
+  <main class="container article-layout">
+    <nav class="toc" aria-label="目录">
+      <p class="toc-title">目录</p>
+      <ol>
+        <li><a href="#overview">它解决什么问题</a></li>
+        <li><a href="#quickstart">快速上手</a></li>
+        <li><a href="#architecture">整体架构</a></li>
+        <li><a href="#lifecycle">一次请求的完整流程</a></li>
+        <li><a href="#scheduler">调度器</a></li>
+        <li><a href="#blocks">块管理器与前缀缓存</a></li>
+        <li><a href="#attention">KV Cache 与注意力</a></li>
+        <li><a href="#model">模型实现</a></li>
+        <li><a href="#tensor-parallel">张量并行</a></li>
+        <li><a href="#cudagraph">CUDA Graph 与 torch.compile</a></li>
+        <li><a href="#sampling">采样</a></li>
+        <li><a href="#limits">与 vLLM 的差距</a></li>
+        <li><a href="#summary">小结与阅读顺序</a></li>
+      </ol>
+    </nav>
+
+    <article class="prose">
+      <header class="doc-header">
+        <h1>nano-vllm 详解：一个轻量级 vLLM 的实现</h1>
+        <time datetime="2026-12-11">2026-12-11 · 阅读时间约 30 分钟</time>
+      </header>
+
+      <p><a href="https://github.com/GeeeekExplorer/nano-vllm" target="_blank" rel="noopener noreferrer">nano-vllm</a> 是一个用约 1200 行 Python 从零写成的轻量级大模型推理引擎。它的接口和 vLLM 很接近，也实现了 vLLM 的几项关键技术：连续批处理、分页 KV Cache、前缀缓存、分块预填充、张量并行、<code>torch.compile</code> 和 CUDA Graph。因为代码量小，它非常适合用来弄清楚这些技术到底是怎么落到代码上的。这篇文章按模块把它的源码读一遍。</p>
+
+      <div class="callout">
+        <span class="callout-title">阅读说明</span>
+        <p>本文基于 <a href="https://github.com/BlackScorpio19921109/nano-vllm" target="_blank" rel="noopener noreferrer">BlackScorpio19921109/nano-vllm</a>（上游项目的 fork）的 <code>main</code> 分支，对应版本 0.2.0、提交 <code>bb823b3e</code>。文中的代码片段为了突出重点做过删减。性能数字引自项目 README，不是我的实测结果。</p>
+      </div>
+
+      <h2 id="overview"><span class="sec-no">01</span>它解决什么问题</h2>
+
+      <p>大模型生成文字的过程分成两个阶段，它们的计算特点很不一样：</p>
+      <ul>
+        <li><strong>预填充（prefill）</strong>：把整段提示词一次性送入模型，算出每个位置的中间结果（KV Cache），并得到第一个生成 token。这一步计算量大，但可以高度并行。</li>
+        <li><strong>解码（decode）</strong>：之后每一步只处理一个新 token。每一步的计算量很小，却要读完这条请求的全部 KV Cache，速度主要受显存带宽限制。</li>
+      </ul>
+      <p>单独看一条请求，解码阶段的大部分时间显卡都在等数据。提高吞吐量的办法是把很多条请求的解码步合成一个批次一起算，再让长短不一的请求随时加入和离开这个批次，这就是<strong>连续批处理</strong>（continuous batching）。</p>
+      <p>这样做会带来一个显存管理问题。KV Cache 的长度随着生成不断增长，如果按“最大长度”给每条请求预留一整块显存，大部分会被浪费；如果按实际长度频繁地分配和搬移，开销又很大。vLLM 的做法借鉴了操作系统的分页机制：把 KV Cache 切成固定大小的<strong>块</strong>（block），按需分配，逻辑上连续的序列在物理上可以分散存放。nano-vllm 用几百行代码实现了同样的机制。</p>
+
+      <h2 id="quickstart"><span class="sec-no">02</span>快速上手</h2>
+
+      <p>安装需要 Python 3.10 到 3.12，以及 NVIDIA GPU。它依赖 PyTorch、Triton、Transformers、flash-attn 和 xxhash。</p>
+
+<pre><code>pip install git+https://github.com/GeeeekExplorer/nano-vllm.git</code></pre>
+
+      <p>使用方式和 vLLM 基本一致：创建 <code>LLM</code>，把提示词和 <code>SamplingParams</code> 交给 <code>generate</code>。下面是项目里 <code>example.py</code> 的核心部分：</p>
+
+<pre><code>from nanovllm import LLM, SamplingParams
+from transformers import AutoTokenizer
+
+path = "~/huggingface/Qwen3-0.6B/"
+tokenizer = AutoTokenizer.from_pretrained(path)
+llm = LLM(path, enforce_eager=True, tensor_parallel_size=1)
+
+prompts = ["introduce yourself", "list all prime numbers within 100"]
+prompts = [
+    tokenizer.apply_chat_template(
+        [{"role": "user", "content": prompt}],
+        tokenize=False,
+        add_generation_prompt=True,
+    )
+    for prompt in prompts
+]
+
+outputs = llm.generate(prompts, SamplingParams(temperature=0.6, max_tokens=256))
+for output in outputs:
+    print(output["text"])</code></pre>
+      <p class="code-note">来源：example.py，有删减。</p>
+
+      <p>有两个细节值得注意。第一，引擎本身不套用对话模板，提示词需要先用 tokenizer 的 <code>apply_chat_template</code> 处理；<code>generate</code> 也接受 token id 列表，<code>bench.py</code> 就是这样传入随机 token 的。第二，nano-vllm 目前只实现了 Qwen3 一个模型，模型类在 <code>ModelRunner</code> 里是写死的。</p>
+
+      <p>常用的参数如下：</p>
+      <table>
+        <thead>
+          <tr><th>参数</th><th>默认值</th><th>作用</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>max_num_batched_tokens</code></td><td class="num">16384</td><td>一步 prefill 中所有请求的 token 总数上限</td></tr>
+          <tr><td><code>max_num_seqs</code></td><td class="num">512</td><td>同时调度（批处理）的请求条数上限</td></tr>
+          <tr><td><code>max_model_len</code></td><td class="num">4096</td><td>单条请求的最大长度，不会超过模型的上限</td></tr>
+          <tr><td><code>gpu_memory_utilization</code></td><td class="num">0.9</td><td>显存中有多少比例留给模型和 KV Cache</td></tr>
+          <tr><td><code>tensor_parallel_size</code></td><td class="num">1</td><td>张量并行使用的 GPU 数量，最多 8</td></tr>
+          <tr><td><code>enforce_eager</code></td><td class="num">False</td><td>设为 True 时关闭 CUDA Graph</td></tr>
+          <tr><td><code>kvcache_block_size</code></td><td class="num">256</td><td>每个 KV 块容纳的 token 数，必须是 256 的倍数</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="architecture"><span class="sec-no">03</span>整体架构</h2>
+
+      <p>整个项目大约 1200 行有效代码（不含空行和注释），按职责分为三部分：<strong>调度器</strong>决定这一步算哪些请求，<strong>块管理器</strong>决定 KV 存放在哪里，<strong>模型执行器</strong>负责真正的计算。</p>
+
+      <table>
+        <thead>
+          <tr><th>模块</th><th>有效代码行</th><th>职责</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>llm.py</code>、<code>engine/llm_engine.py</code></td><td class="num">84</td><td>对外接口 <code>LLM</code>：把请求包装成 <code>Sequence</code>，循环调用 <code>step</code></td></tr>
+          <tr><td><code>engine/sequence.py</code></td><td class="num">65</td><td>一条请求的全部状态：token、块表、进度</td></tr>
+          <tr><td><code>engine/scheduler.py</code></td><td class="num">78</td><td>每一步选择 prefill 或 decode，挑选请求，必要时抢占</td></tr>
+          <tr><td><code>engine/block_manager.py</code></td><td class="num">102</td><td>KV 块的分配、释放、引用计数和前缀缓存</td></tr>
+          <tr><td><code>engine/model_runner.py</code></td><td class="num">235</td><td>准备张量、运行模型、分配 KV Cache 显存、CUDA Graph、多卡通信</td></tr>
+          <tr><td><code>models/qwen3.py</code></td><td class="num">193</td><td>Qwen3 的模型结构</td></tr>
+          <tr><td><code>layers/</code></td><td class="num">361</td><td>注意力、并行线性层、RMSNorm、RoPE、采样等基础层</td></tr>
+          <tr><td><code>utils/</code></td><td class="num">45</td><td>全局上下文、权重加载</td></tr>
+        </tbody>
+      </table>
+
+      <p>把这三部分串起来的是 <code>utils/context.py</code> 里一个全局的 <code>Context</code> 对象。每次前向计算之前，<code>ModelRunner</code> 把这一批的元信息写进去：哪些 token 属于哪条请求、KV 应该写进哪些槽位、每条请求的块表是什么。注意力层和输出层直接从中读取，这样模型的 <code>forward</code> 只需要接收 <code>input_ids</code> 和 <code>positions</code> 两个参数。</p>
+
+<pre><code>@dataclass(slots=True)
+class Context:
+    is_prefill: bool = False
+    cu_seqlens_q: torch.Tensor | None = None   # 每条请求的 query 起点
+    cu_seqlens_k: torch.Tensor | None = None   # 每条请求的 key / value 起点
+    max_seqlen_q: int = 0
+    max_seqlen_k: int = 0
+    slot_mapping: torch.Tensor | None = None   # 每个 token 的 KV 写入位置
+    context_lens: torch.Tensor | None = None   # 解码时每条请求的上下文长度
+    block_tables: torch.Tensor | None = None   # 每条请求的块表</code></pre>
+      <p class="code-note">来源：utils/context.py，省略了读写上下文的三个函数。</p>
+
+      <h2 id="lifecycle"><span class="sec-no">04</span>一次请求的完整流程</h2>
+
+      <p>从调用方的角度看，<code>generate</code> 做的事情很简单：先把所有请求加入调度器，然后反复调用 <code>step</code>，直到所有请求结束。</p>
+
+      <ol class="flow">
+        <li><strong>add_request</strong><span>文本转成 token，包装成 Sequence，进入等待队列</span></li>
+        <li><strong>schedule</strong><span>选出这一步要处理的请求，并为它们分配 KV 块</span></li>
+        <li><strong>run</strong><span>准备张量，运行模型，采样得到新 token</span></li>
+        <li><strong>postprocess</strong><span>把新 token 写回请求，判断是否结束</span></li>
+      </ol>
+
+      <p><code>step</code> 的代码只有六行：</p>
+
+<pre><code>def step(self):
+    seqs, is_prefill = self.scheduler.schedule()
+    num_tokens = sum(seq.num_scheduled_tokens for seq in seqs) if is_prefill else -len(seqs)
+    token_ids = self.model_runner.call("run", seqs, is_prefill)
+    self.scheduler.postprocess(seqs, token_ids, is_prefill)
+    outputs = [(seq.seq_id, seq.completion_token_ids) for seq in seqs if seq.is_finished]
+    return outputs, num_tokens</code></pre>
+      <p class="code-note">来源：engine/llm_engine.py。</p>
+
+      <p>每一条请求在引擎里是一个 <code>Sequence</code> 对象，它记录的信息包括：</p>
+      <ul>
+        <li><code>token_ids</code>：提示词加上已生成的 token；<code>num_prompt_tokens</code> 标明两部分的分界。</li>
+        <li><code>status</code>：<code>WAITING</code>（等待 prefill）、<code>RUNNING</code>（正在解码）或 <code>FINISHED</code>。</li>
+        <li><code>block_table</code>：这条请求用到的 KV 块编号，按顺序排列。</li>
+        <li><code>num_cached_tokens</code>：已经算过并存入 KV Cache 的 token 数，下一次计算从这里接着算。</li>
+        <li><code>num_scheduled_tokens</code>：这一步安排计算多少个 token。</li>
+      </ul>
+
+      <p>当一条请求遇到结束符（除非设置了 <code>ignore_eos</code>），或者生成的 token 数达到 <code>max_tokens</code> 时，它被标记为 <code>FINISHED</code>，占用的 KV 块随即释放。全部结束后，结果按提交顺序返回，每项包含 <code>text</code> 和 <code>token_ids</code>。</p>
+
+      <h2 id="scheduler"><span class="sec-no">05</span>调度器</h2>
+
+      <p>调度器维护两个队列：<code>waiting</code> 里是还没算完 prefill 的请求，<code>running</code> 里是正在解码的请求。每调用一次 <code>schedule()</code>，它只做一件事：先尝试 prefill，只有当没有任何请求可以被 prefill 时，才做解码。</p>
+
+      <h3>预填充：按 token 预算装填</h3>
+
+      <p>调度器从 <code>waiting</code> 队首开始，逐条检查请求，直到达到 <code>max_num_seqs</code> 的条数上限，或者这一步的 token 预算 <code>max_num_batched_tokens</code> 用完：</p>
+
+      <ol>
+        <li><strong>查询可复用的前缀</strong>。对于还没有分配块的请求，先问块管理器：这条请求开头的若干个完整块是否已经有人算过？如果有，这些块直接复用，需要计算的 token 数相应减少。</li>
+        <li><strong>检查显存</strong>。如果剩余的空闲块不够这条请求使用，调度停止，等待解码释放显存。</li>
+        <li><strong>装填</strong>。把这条请求的 token 计入本步预算。如果预算不够装下整条请求，只有队列中的第一条请求允许被切成两段，分到两步里计算，这称为<strong>分块预填充</strong>（chunked prefill）。</li>
+      </ol>
+
+<pre><code>if not seq.block_table:
+    num_cached_blocks = self.block_manager.can_allocate(seq)
+    if num_cached_blocks == -1:
+        break                                   # 空闲块不够，停止调度
+    num_tokens = seq.num_tokens - num_cached_blocks * self.block_size
+else:
+    num_tokens = seq.num_tokens - seq.num_cached_tokens   # 上一步被切断的请求
+if remaining &lt; num_tokens and scheduled_seqs:
+    break                                       # 只允许第一条请求分段</code></pre>
+      <p class="code-note">来源：engine/scheduler.py 的 schedule()，有删减。</p>
+
+      <p>被切分的请求留在 <code>waiting</code> 队首，下一步继续处理剩下的部分。它的最后一段算完之前，模型对中间那一段末尾算出的 token 不会被采用。</p>
+
+      <h3>解码：每条请求一个 token</h3>
+
+      <p>解码时，<code>running</code> 中的每条请求贡献一个 token，也就是上一步刚生成的那个。在安排之前，调度器通过 <code>can_append</code> 检查这条请求的下一个位置是否需要新块，以及是否还有空闲块。</p>
+
+      <p>如果显存不够，就会发生<strong>抢占</strong>（preemption）：调度器释放另一条请求的全部 KV 块，把它放回 <code>waiting</code> 队首，稍后重新做 prefill。被抢占的是 <code>running</code> 队列里最后加入的请求；如果没有其他请求可以抢占，当前这条请求就抢占自己。</p>
+
+<pre><code>seq = self.running.popleft()
+while not self.block_manager.can_append(seq):
+    if self.running:
+        self.preempt(self.running.pop())    # 先抢占最后加入的请求
+    else:
+        self.preempt(seq)                    # 只剩自己时，抢占自己
+        break
+else:
+    seq.num_scheduled_tokens = 1
+    seq.is_prefill = False
+    self.block_manager.may_append(seq)
+    scheduled_seqs.append(seq)</code></pre>
+      <p class="code-note">来源：engine/scheduler.py 的 schedule()。</p>
+
+      <p>被抢占的请求重新开始时并不需要从头计算。它释放的块仍然留在前缀缓存里，重新 prefill 时这些块会被认出来并直接复用，真正需要重算的只有最后一小段。这是 nano-vllm 处理显存不足的方式：用少量重算代替把 KV 搬到内存。</p>
+
+      <h2 id="blocks"><span class="sec-no">06</span>块管理器与前缀缓存</h2>
+
+      <p>块管理器（<code>BlockManager</code>）管理全部 KV 块。每个块默认容纳 256 个 token 的 K 和 V，用四个字段描述：</p>
+
+<pre><code>class Block:
+    def __init__(self, block_id):
+        self.block_id = block_id
+        self.ref_count = 0        # 有多少条请求正在使用这个块
+        self.hash = -1            # 块内容的哈希，用于前缀缓存
+        self.token_ids = []       # 块里存放的 token</code></pre>
+      <p class="code-note">来源：engine/block_manager.py。</p>
+
+      <p>所有块的编号放在一个 <code>free_block_ids</code> 队列里。分配新块时从队首取，释放时放到队尾，所以释放得最早的块最先被重新分配。</p>
+
+      <h3>前缀缓存</h3>
+
+      <p>很多请求的开头是相同的，比如同一段系统提示词。这些开头的 KV Cache 完全一样，没有必要重复计算。nano-vllm 为每个<strong>写满的</strong>块计算一个哈希值，并把“哈希值到块编号”的对应关系保存在 <code>hash_to_block_id</code> 字典里。新请求进来时，只要它的某个块算出了相同的哈希值，就可以直接复用那个块。</p>
+
+      <p>哈希的计算方式是链式的：每个块的哈希由它自己的 token 和<strong>上一个块的哈希</strong>共同决定。</p>
+
+<pre><code>@classmethod
+def compute_hash(cls, token_ids: list[int], prefix: int = -1):
+    h = xxhash.xxh64()
+    if prefix != -1:
+        h.update(prefix.to_bytes(8, "little"))   # 上一个块的哈希
+    h.update(np.array(token_ids).tobytes())      # 本块的 token
+    return h.intdigest()</code></pre>
+      <p class="code-note">来源：engine/block_manager.py。</p>
+
+      <p>因为带上了前缀，哈希值相同就意味着“从序列开头到这个块为止的全部内容都相同”，而不仅仅是这一个块相同。查找时还会比较块里的 token 本身，防止哈希碰撞造成误判。</p>
+
+      <p>有三条规则决定了哪些块可以被复用：</p>
+      <ul>
+        <li>一条请求的<strong>最后一个块</strong>不参与复用，因为它还没有写满，内容可能会变化。</li>
+        <li>一条请求释放块时，块的内容和哈希并不会清除，只是回到空闲队列。之后的请求如果命中，就直接从空闲队列里把它取回来。</li>
+        <li>一条请求自己生成的 token 写满一个块之后，也会被记入缓存。</li>
+      </ul>
+
+      <p>举个例子：两条请求都带有同一段 1000 个 token 的系统提示词。第二条请求的前 3 个块（共 768 个 token）可以直接复用，它只需要从第 769 个 token 开始计算。</p>
+
+      <p>同一个块可能同时被多条请求使用，所以块上有引用计数。复用一个正在使用中的块时，引用计数加一；请求结束时减一，减到零的块才真正回到空闲队列。</p>
+
+      <h2 id="attention"><span class="sec-no">07</span>KV Cache 与注意力</h2>
+
+      <h3>显存分配</h3>
+
+      <p>启动时，<code>ModelRunner</code> 先用一批假数据跑一次最大规模的前向计算，然后根据实测的显存占用，一次性申请一整块显存作为 KV Cache：</p>
+
+<pre><code>free, total = torch.cuda.mem_get_info()
+used = total - free
+peak = torch.cuda.memory_stats()["allocated_bytes.all.peak"]      # 预热时的峰值
+current = torch.cuda.memory_stats()["allocated_bytes.all.current"]  # 当前占用，主要是权重
+
+block_bytes = 2 * num_hidden_layers * block_size * num_kv_heads * head_dim * dtype.itemsize
+num_kvcache_blocks = int(total * gpu_memory_utilization - used - peak + current) // block_bytes</code></pre>
+      <p class="code-note">来源：engine/model_runner.py 的 allocate_kv_cache()，变量名有简化。</p>
+
+      <p>可以分配的块数 = 预算内的显存 − 显卡上已被占用的部分 − 前向计算的临时开销峰值 + 当前占用，再除以每个块的大小。这样既给中间结果留出了余量，也不会超过设定的显存比例。</p>
+
+      <p>一个块的大小由模型结构决定：K 和 V 各一份，乘以层数、块内的 token 数、每张卡分到的 KV 头数和每个头的维度，再乘以数据类型的字节数。以 Qwen3-0.6B 为例（28 层、8 个 KV 头、每头 128 维，bf16），一个块占 <span class="num">28 MiB</span>。</p>
+
+      <p>所有层、所有块的 KV Cache 放在同一个张量里，形状是：</p>
+
+<pre><code>torch.empty(2, num_hidden_layers, num_kvcache_blocks, block_size, num_kv_heads, head_dim)
+#        ↑ K 和 V   ↑ 层              ↑ 块                ↑ 块内位置   ↑ KV 头      ↑ 头维度</code></pre>
+
+      <p>申请完成后，每一层的注意力模块拿到属于自己的一个视图：<code>kv_cache[0, layer_id]</code> 是这一层的 K，<code>kv_cache[1, layer_id]</code> 是这一层的 V。</p>
+
+      <h3>把 token 对应到槽位</h3>
+
+      <p>每个块内有 256 个位置，一个 token 在 KV Cache 中的位置称为槽位（slot），编号是“块编号 × 块大小 + 块内偏移”。每一步前向计算之前，<code>ModelRunner</code> 为本步的每个 token 算出槽位编号，得到 <code>slot_mapping</code>；同时为每条请求整理出块表。这两样东西都通过 <code>Context</code> 传给注意力层。</p>
+
+      <h3>写入 KV Cache</h3>
+
+      <p>新算出的 K 和 V 由一个很小的 Triton 核函数写入缓存，每个程序实例负责一个 token，把它的一整行 K 和 V 复制到对应的槽位：</p>
+
+<pre><code>@triton.jit
+def store_kvcache_kernel(key_ptr, key_stride, value_ptr, value_stride,
+                         k_cache_ptr, v_cache_ptr, slot_mapping_ptr, D: tl.constexpr):
+    idx = tl.program_id(0)
+    slot = tl.load(slot_mapping_ptr + idx)
+    if slot == -1: return                    # 占位的位置不写入
+    key_offsets = idx * key_stride + tl.arange(0, D)
+    value_offsets = idx * value_stride + tl.arange(0, D)
+    key = tl.load(key_ptr + key_offsets)
+    value = tl.load(value_ptr + value_offsets)
+    cache_offsets = slot * D + tl.arange(0, D)
+    tl.store(k_cache_ptr + cache_offsets, key)
+    tl.store(v_cache_ptr + cache_offsets, value)</code></pre>
+      <p class="code-note">来源：layers/attention.py，参数列表的换行位置有调整。</p>
+
+      <p>槽位为 −1 表示“不写入”。后文讲 CUDA Graph 时会用到它。</p>
+
+      <h3>读取 KV Cache</h3>
+
+      <p>注意力的计算交给 flash-attn 库，prefill 和 decode 调用两个不同的接口：</p>
+
+<pre><code>if context.is_prefill:
+    if context.block_tables is not None:    # 命中前缀缓存
+        k, v = k_cache, v_cache             # 从缓存中读取之前算好的部分
+    o = flash_attn_varlen_func(q, k, v, ..., causal=True, block_table=context.block_tables)
+else:                                       # 解码
+    o = flash_attn_with_kvcache(q.unsqueeze(1), k_cache, v_cache,
+                                cache_seqlens=context.context_lens,
+                                block_table=context.block_tables, causal=True)</code></pre>
+      <p class="code-note">来源：layers/attention.py 的 Attention.forward()，有删减。</p>
+
+      <ul>
+        <li><strong>prefill</strong> 使用变长接口（varlen）：一个批次里多条请求的 token 首尾相接排成一维，由 <code>cu_seqlens_q</code> 和 <code>cu_seqlens_k</code> 标明各自的起止位置。这样不同长度的请求不需要补齐到同一长度。如果没有命中前缀缓存，注意力直接在刚算出来的 K、V 上计算，省去一次读缓存。</li>
+        <li><strong>decode</strong> 使用专门的缓存接口：每条请求只有一个 query，它通过块表和上下文长度，从分散的块中读取全部历史 KV。</li>
+      </ul>
+
+      <h2 id="model"><span class="sec-no">08</span>模型实现</h2>
+
+      <p>模型部分在 <code>models/qwen3.py</code>，结构和 Transformers 中的 Qwen3 一致：词嵌入、若干个解码层、最终的 RMSNorm，以及输出层。区别在于它为推理做了几处专门的设计。</p>
+
+      <h3>解码层</h3>
+
+      <p>每个解码层由注意力和前馈网络（MLP）两部分组成。残差连接被融合进了 RMSNorm：每一层接收上一步的残差，先把“输入 + 残差”相加并归一化，再把相加后的结果作为新的残差传下去。这样每层少一次独立的加法，也少一份中间张量。</p>
+
+      <p>注意力部分先把 Q、K、V 三个投影合并成一个大矩阵乘法，再切分开。因为 Qwen3 没有使用 QKV 偏置，模型对 Q 和 K 各做一次按头的 RMSNorm（<code>q_norm</code> 和 <code>k_norm</code>），然后施加旋转位置编码（RoPE）。MLP 同样把门控和升维两个投影合并成一个矩阵。</p>
+
+      <p>RMSNorm、旋转位置编码和激活函数都加了 <code>@torch.compile</code> 装饰器，由 PyTorch 把它们编译成更快的代码。旋转位置编码需要的正余弦值在初始化时一次性算好并存成表，所有层共用同一个实例。</p>
+
+      <h3>只计算必要位置的输出</h3>
+
+      <p>做 prefill 时，模型会算出提示词中每个位置的中间结果，但只有每个请求<strong>最后一个位置</strong>的结果需要经过输出层，用来预测下一个 token。输出层据此只挑选这些位置计算：</p>
+
+<pre><code>if context.is_prefill:
+    last_indices = context.cu_seqlens_q[1:] - 1
+    x = x[last_indices].contiguous()
+logits = F.linear(x, self.weight)</code></pre>
+      <p class="code-note">来源：layers/embed_head.py 的 ParallelLMHead.forward()，省略了多卡部分。</p>
+
+      <h3>权重加载</h3>
+
+      <p>模型的权重是合并存放的，而文件里 Q、K、V 是分开的。<code>Qwen3ForCausalLM</code> 用一张对照表告诉加载器它们之间的对应关系：</p>
+
+<pre><code>packed_modules_mapping = {
+    "q_proj": ("qkv_proj", "q"),
+    "k_proj": ("qkv_proj", "k"),
+    "v_proj": ("qkv_proj", "v"),
+    "gate_proj": ("gate_up_proj", 0),
+    "up_proj": ("gate_up_proj", 1),
+}</code></pre>
+      <p class="code-note">来源：models/qwen3.py。</p>
+
+      <p>加载器逐个读取 safetensors 文件里的权重，查到对应的模型参数后，调用该参数上挂着的 <code>weight_loader</code>。每种层有自己的加载逻辑，知道应该把这份权重放到合并后参数的哪一段。</p>
+
+      <h2 id="tensor-parallel"><span class="sec-no">09</span>张量并行</h2>
+
+      <p>模型大到单张显卡放不下时，可以把每一层的计算切到多张卡上同时进行，这就是张量并行。nano-vllm 用最直接的方式实现它：<strong>每张卡对应一个进程</strong>，每个进程持有一部分模型。</p>
+
+      <h3>多进程协作</h3>
+
+      <p>创建 <code>LLM</code> 时，引擎为第 1 到第 N−1 张卡各启动一个进程，第 0 张卡由主进程负责。各个进程通过 NCCL 通信。调度和采样只在第 0 个进程里进行，它把要执行的方法名和参数序列化后写进一块 1 MiB 的共享内存，再通知其他进程；其他进程读到后，用同样的参数执行同样的前向计算。</p>
+
+      <p>为了减少传输的数据量，<code>Sequence</code> 定义了自己的序列化方式：做 prefill 时传输全部 token，做 decode 时只传最后一个 token。</p>
+
+      <h3>层是怎样切分的</h3>
+
+      <table>
+        <thead>
+          <tr><th>层</th><th>切分方式</th><th>各卡如何合并结果</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>QKV 投影、门控与升维投影</td><td>按输出维度切分，每张卡算一部分注意力头</td><td>不需要合并，各卡继续算自己的头</td></tr>
+          <tr><td>输出投影、降维投影</td><td>按输入维度切分</td><td>矩阵乘法之后做一次 <code>all_reduce</code> 求和</td></tr>
+          <tr><td>词嵌入</td><td>按词表切分</td><td>不属于本卡的 token 置零，然后 <code>all_reduce</code></td></tr>
+          <tr><td>输出层</td><td>按词表切分</td><td>把各卡的 logits 收集到第 0 张卡上拼接</td></tr>
+        </tbody>
+      </table>
+
+      <p>这种“先按列切、再按行切”的组合，使得一个注意力模块或一个 MLP 只需要在中间做一次通信。它的限制是注意力头数必须能被卡数整除；Qwen3-0.6B 有 8 个 KV 头，最多可以用 8 张卡。</p>
+
+      <h2 id="cudagraph"><span class="sec-no">10</span>CUDA Graph 与 torch.compile</h2>
+
+      <p>解码时每一步的计算量很小，显卡启动几百个核函数所花的开销反而占很大比例。CUDA Graph 的做法是把一整步里所有的核函数调用录制成一张图，之后每步只需要回放，不再逐个启动。</p>
+
+      <p><code>ModelRunner</code> 在启动时按一组批次大小录制解码步的计算图：1、2、4、8，以及从 16 到 512、间隔 16。录制时先预热一次再正式录制，所有图共用同一块显存池，从最大的批次开始录，以节省显存。输入和输出都使用固定的张量，回放前把数据复制进去即可。</p>
+
+      <p>实际批次的大小不一定正好等于录制的批次大小，这时选用“不小于它的最小的那个图”，并把多出来的位置补成无效数据：</p>
+
+<pre><code>graph = self.graphs[next(x for x in self.graph_bs if x >= bs)]
+graph_vars["input_ids"][:bs] = input_ids
+graph_vars["positions"][:bs] = positions
+graph_vars["slot_mapping"].fill_(-1)                 # 多出的位置不写入 KV Cache
+graph_vars["slot_mapping"][:bs] = context.slot_mapping
+graph_vars["context_lens"].zero_()                   # 多出的位置不读取任何历史 KV
+graph_vars["context_lens"][:bs] = context.context_lens
+graph_vars["block_tables"][:bs, :context.block_tables.size(1)] = context.block_tables
+graph.replay()</code></pre>
+      <p class="code-note">来源：engine/model_runner.py 的 run_model()。</p>
+
+      <p>补齐的规则和前文的几个设计是对应的：槽位设为 −1，写入 KV Cache 的核函数就会跳过它；上下文长度设为 0，注意力就不会读取任何历史；块表设为 0 只是为了让张量形状固定，这些行不会被实际读取。</p>
+
+      <p>CUDA Graph 只用于解码，并且要求批次不超过 512。prefill 的序列长度变化很大，仍然按常规方式执行。把 <code>enforce_eager</code> 设为 True 可以完全关闭 CUDA Graph。</p>
+
+      <h2 id="sampling"><span class="sec-no">11</span>采样</h2>
+
+      <p>采样器只有九行，却实现了一个和“按概率随机抽取”等价的方法：</p>
+
+<pre><code>def forward(self, logits: torch.Tensor, temperatures: torch.Tensor):
+    logits = logits.float().div_(temperatures.unsqueeze(dim=1))
+    probs = torch.softmax(logits, dim=-1)
+    sample_tokens = probs.div_(torch.empty_like(probs).exponential_(1).clamp_min_(1e-10)).argmax(dim=-1)
+    return sample_tokens</code></pre>
+      <p class="code-note">来源：layers/sampler.py。</p>
+
+      <p>它先按温度调整 logits 并算出每个 token 的概率，然后给每个 token 的概率除以一个独立的指数分布随机数，最后取最大的那个。这个技巧（Gumbel-max 方法）在数学上等价于按概率抽取，但不需要先算累积概率再做查找，整个批次可以用一个简单的逐元素运算完成。</p>
+
+      <p>采样参数只有三个：<code>temperature</code>、<code>max_tokens</code> 和 <code>ignore_eos</code>。没有 top-p、top-k，也不允许把温度设为 0 来做贪心解码。</p>
+
+      <h2 id="limits"><span class="sec-no">12</span>与 vLLM 的差距</h2>
+
+      <p>nano-vllm 的目标是把核心原理讲清楚，而不是做成生产可用的引擎。和 vLLM 相比，它缺少的主要有：</p>
+      <ul>
+        <li><strong>模型与硬件</strong>：只支持 Qwen3，需要 NVIDIA GPU 和 flash-attn。</li>
+        <li><strong>使用方式</strong>：只有离线批处理接口，没有 HTTP 服务，也不能边生成边返回。</li>
+        <li><strong>采样</strong>：只有温度采样，没有 top-p、top-k、束搜索等。</li>
+        <li><strong>调度</strong>：按先来后到的顺序处理；prefill 和 decode 不会混在同一步里。</li>
+        <li><strong>进阶功能</strong>：没有 KV Cache 量化、投机解码、流水线并行和 LoRA。</li>
+      </ul>
+
+      <p>尽管如此，项目 README 给出的测试结果并不弱：在 RTX 4070 Laptop（8 GB）上运行 Qwen3-0.6B，处理 256 条输入和输出长度在 100 到 1024 之间随机的请求，nano-vllm 的吞吐量是 1434 tokens/s，vLLM 是 1362 tokens/s。</p>
+
+      <h2 id="summary"><span class="sec-no">13</span>小结与阅读顺序</h2>
+
+      <p>nano-vllm 用约 1200 行代码实现了 vLLM 的核心机制，各部分之间的关系可以这样概括：</p>
+      <ul>
+        <li>调度器决定每一步算哪些请求，并在显存不足时通过抢占来腾出空间。</li>
+        <li>块管理器把 KV Cache 切成固定大小的块按需分配，并通过内容哈希让相同的开头只计算一次。</li>
+        <li>注意力层根据槽位和块表，把新算出的 KV 写进分散的块，再从块中读出完整的历史。</li>
+        <li>张量并行把每一层切到多张卡上，CUDA Graph 和 <code>torch.compile</code> 则降低了每一步的执行开销。</li>
+      </ul>
+
+      <p>如果想自己读一遍源码，建议按下面的顺序：<code>sequence.py</code> 了解一条请求有哪些状态，<code>block_manager.py</code> 理解块和前缀缓存，<code>scheduler.py</code> 看调度和抢占，<code>model_runner.py</code> 看张量是怎样准备的，最后是 <code>attention.py</code> 和 <code>layers/</code> 目录下的各个基础层。</p>
+
+      <footer class="doc-footer">
+        <a href="../">← 返回首页</a>
+        <a href="https://github.com/GeeeekExplorer/nano-vllm" target="_blank" rel="noopener noreferrer">在 GitHub 上查看 nano-vllm ↗</a>
+      </footer>
+    </article>
+  </main>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var button = document.getElementById("theme-toggle");
+      button.addEventListener("click", function () {
+        var current = root.getAttribute("data-theme");
+        var dark = current ? current === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+        var next = dark ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+        try {
+          localStorage.setItem("preferred-theme", next);
+        } catch (error) {
+          /* Storage unavailable: the choice applies to this page only. */
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
