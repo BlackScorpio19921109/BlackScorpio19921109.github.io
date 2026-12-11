@@ -37,6 +37,19 @@
 
 提交到 `master` 分支后，GitHub Pages 会在一两分钟内自动发布。
 
+## 私密文档
+
+`docs/` 里的文档是加密后发布的，访问 `docs/reader.html` 并输入密码才能阅读。明文放在 `private-docs/`，这个目录已被 git 忽略，不要提交或发布它。
+
+修改或新增文档后重新加密：
+
+```bash
+node scripts/encrypt_docs.js          # 会提示输入密码
+DOCS_PASSWORD='...' node scripts/encrypt_docs.js
+```
+
+脚本会把 `private-docs/*.html` 加密成 `docs/*.enc`，密码不会写入任何文件。更换密码也用同样的方法：用新密码重新运行一次。
+
 ## 本地预览
 
 在仓库目录启动任意静态文件服务器，例如：

@@ -1,4 +1,3 @@
-# 私人文档：只保存在本地，不发布到网站
-# Private documents: kept locally, never published.
-docs/
-assets/css/article.css
+# 私人文档的明文：只保存在本地，永远不要提交或发布。
+# Plaintext of the private documents: local only, never commit or publish.
+private-docs/

@@ -47,6 +47,7 @@
       <div class="nav-links">
         <a href="#about" data-i18n="nav.about">关于</a>
         <a href="#projects" data-i18n="nav.projects">项目</a>
+        <a href="#docs" data-i18n="nav.docs">文档</a>
         <a href="#contact" data-i18n="nav.contact">联系</a>
       </div>
       <button class="icon-button" id="lang-toggle" type="button" lang="en" data-i18n-attr="aria-label:nav.lang_toggle" aria-label="Switch to English">EN</button>
@@ -97,6 +98,23 @@
         <p class="repo-empty">项目列表需要启用 JavaScript 才能显示 / The project list needs JavaScript to load.</p>
       </noscript>
       <p class="repo-more"><a href="https://github.com/BlackScorpio19921109?tab=repositories" target="_blank" rel="noopener noreferrer" data-i18n="projects.view_all">在 GitHub 上查看全部项目 →</a></p>
+    </section>
+
+    <section class="section container reveal" id="docs">
+      <div class="section-head">
+        <h2 class="section-title" data-i18n="docs.title">我的文档</h2>
+        <p class="section-subtitle" data-i18n="docs.subtitle">这里的文档经过加密，需要密码才能阅读。</p>
+      </div>
+      <ul class="doc-grid">
+        <li class="card doc-card">
+          <a class="doc-link" href="docs/reader.html">
+            <span class="doc-meta"><span data-i18n="docs.locked.tag">私密</span></span>
+            <span class="doc-title" data-i18n="docs.locked.title">私密文档</span>
+            <span class="doc-summary" data-i18n="docs.locked.summary">输入密码后即可阅读这里的文档。</span>
+            <span class="doc-more" data-i18n="docs.locked.action">输入密码 →</span>
+          </a>
+        </li>
+      </ul>
     </section>
 
     <section class="section container reveal" id="contact">
