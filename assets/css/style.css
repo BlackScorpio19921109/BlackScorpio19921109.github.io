@@ -489,91 +489,6 @@ a:hover {
   font-weight: 600;
 }
 
-/* ------------------------------------------------------------ Documents */
-
-.doc-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
-  gap: 1rem;
-}
-
-.doc-card {
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.doc-card:hover {
-  border-color: var(--accent);
-  box-shadow: var(--shadow);
-  transform: translateY(-2px);
-}
-
-.doc-link {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  padding: 1.25rem;
-  color: inherit;
-  border-radius: inherit;
-}
-
-.doc-link:hover {
-  text-decoration: none;
-}
-
-.doc-link:focus-visible {
-  outline-offset: -2px;
-}
-
-.doc-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  color: var(--text-secondary);
-  font-size: 0.8rem;
-}
-
-.doc-meta span:first-child {
-  padding: 0.05rem 0.6rem;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.doc-title {
-  margin-top: 0.75rem;
-  font-size: 1.2rem;
-  font-weight: 650;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-}
-
-.doc-summary {
-  flex: 1;
-  margin-top: 0.5rem;
-  color: var(--text-secondary);
-  font-size: 0.925rem;
-}
-
-.doc-note:empty {
-  display: none;
-}
-
-.doc-note {
-  margin-top: 0.5rem;
-  color: var(--text-secondary);
-  font-size: 0.8rem;
-  font-style: italic;
-}
-
-.doc-more {
-  margin-top: 0.9rem;
-  color: var(--accent);
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-
 /* -------------------------------------------------------------- Contact */
 
 .contact-card {
@@ -716,9 +631,6 @@ a:hover {
     gap: 0.5rem;
   }
 
-  .doc-title {
-    font-size: 1.15rem;
-  }
 }
 
 @media (max-width: 400px) {
