@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>页面不存在 · BlackScorpio19921109</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script>
+    (function () {
+      var root = document.documentElement;
+      root.classList.remove("no-js");
+      root.classList.add("js");
+      try {
+        var theme = localStorage.getItem("preferred-theme");
+        if (theme === "light" || theme === "dark") {
+          root.setAttribute("data-theme", theme);
+        }
+      } catch (error) {
+        /* Storage unavailable: follow the system theme. */
+      }
+    })();
+  </script>
+</head>
+<body>
+  <main class="error-page">
+    <div>
+      <p class="error-code" aria-hidden="true">404</p>
+      <h1 data-i18n="notfound.title">页面不存在</h1>
+      <p data-i18n="notfound.text">你访问的页面可能已被移动或删除。</p>
+      <a class="button button-primary" href="/" data-i18n="notfound.back">返回首页 →</a>
+    </div>
+  </main>
+  <script src="assets/js/config.js"></script>
+  <script>
+    /* The 404 page only needs the strings: translate once in the saved language. */
+    (function () {
+      var strings = (window.SITE_CONFIG && window.SITE_CONFIG.i18n) || {};
+      var lang = "zh";
+      try {
+        var saved = localStorage.getItem("preferred-lang");
+        var preferred = saved || (navigator.language || "").toLowerCase();
+        lang = preferred.indexOf("zh") === 0 ? "zh" : "en";
+      } catch (error) {
+        lang = "zh";
+      }
+      var table = strings[lang] || strings.zh || {};
+      document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+      document.title = table["notfound.title"] + " · BlackScorpio19921109";
+      var elements = document.querySelectorAll("[data-i18n]");
+      for (var index = 0; index < elements.length; index += 1) {
+        elements[index].textContent = table[elements[index].getAttribute("data-i18n")];
+      }
+    })();
+  </script>
+</body>
+</html>

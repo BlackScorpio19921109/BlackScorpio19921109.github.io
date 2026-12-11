@@ -1,0 +1,93 @@
+{
+  "profile": {
+    "login": "BlackScorpio19921109",
+    "name": null,
+    "bio": null,
+    "avatar_url": "https://avatars.githubusercontent.com/u/19646257?v=4",
+    "html_url": "https://github.com/BlackScorpio19921109",
+    "public_repos": 6,
+    "followers": 0,
+    "following": 0,
+    "created_at": "2016-05-30T08:55:14Z"
+  },
+  "repos": [
+    {
+      "name": "vllm-ascend",
+      "full_name": "BlackScorpio19921109/vllm-ascend",
+      "html_url": "https://github.com/BlackScorpio19921109/vllm-ascend",
+      "description": "Community maintained hardware plugin for vLLM on Huawei Ascend",
+      "fork": true,
+      "language": null,
+      "stargazers_count": 0,
+      "forks_count": 0,
+      "topics": [],
+      "pushed_at": "2026-12-10T03:11:53Z",
+      "archived": false
+    },
+    {
+      "name": "nano-vllm",
+      "full_name": "BlackScorpio19921109/nano-vllm",
+      "html_url": "https://github.com/BlackScorpio19921109/nano-vllm",
+      "description": "Nano vLLM",
+      "fork": true,
+      "language": null,
+      "stargazers_count": 0,
+      "forks_count": 0,
+      "topics": [],
+      "pushed_at": "2026-04-26T05:10:12Z",
+      "archived": false
+    },
+    {
+      "name": "BlackScorpio19921109.github.io",
+      "full_name": "BlackScorpio19921109/BlackScorpio19921109.github.io",
+      "html_url": "https://github.com/BlackScorpio19921109/BlackScorpio19921109.github.io",
+      "description": null,
+      "fork": false,
+      "language": "HTML",
+      "stargazers_count": 0,
+      "forks_count": 0,
+      "topics": [],
+      "pushed_at": "2018-11-04T09:33:16Z",
+      "archived": false
+    },
+    {
+      "name": "welcome",
+      "full_name": "BlackScorpio19921109/welcome",
+      "html_url": "https://github.com/BlackScorpio19921109/welcome",
+      "description": null,
+      "fork": false,
+      "language": "HTML",
+      "stargazers_count": 0,
+      "forks_count": 0,
+      "topics": [],
+      "pushed_at": "2018-11-04T09:25:09Z",
+      "archived": false
+    },
+    {
+      "name": "tensorflow",
+      "full_name": "BlackScorpio19921109/tensorflow",
+      "html_url": "https://github.com/BlackScorpio19921109/tensorflow",
+      "description": "Computation using data flow graphs for scalable machine learning",
+      "fork": true,
+      "language": "C++",
+      "stargazers_count": 0,
+      "forks_count": 0,
+      "topics": [],
+      "pushed_at": "2016-07-20T06:49:01Z",
+      "archived": false
+    },
+    {
+      "name": "caffe",
+      "full_name": "BlackScorpio19921109/caffe",
+      "html_url": "https://github.com/BlackScorpio19921109/caffe",
+      "description": "Caffe on both Linux and Windows",
+      "fork": true,
+      "language": "C++",
+      "stargazers_count": 0,
+      "forks_count": 0,
+      "topics": [],
+      "pushed_at": "2016-07-16T01:50:23Z",
+      "archived": false
+    }
+  ]
+}
